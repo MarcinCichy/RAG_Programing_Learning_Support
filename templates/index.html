@@ -24,6 +24,7 @@
         </div>
         <div class="chat">
             <h1>RAG - Nauka Programowania</h1>
+            {% if ai_unavailable %}<p role="status">{{ ai_unavailable }}</p>{% endif %}
             <div id="chat">
                 <div id="messages"></div>
             </div>

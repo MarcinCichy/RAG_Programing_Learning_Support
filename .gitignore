@@ -2,3 +2,16 @@
 "*.xml"
 "__pycache__/"
 /Docs/
+.env
+.env.*
+!.env.example
+.idea/
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.venv/
+data/
+model-cache/
+conversations.json
+rag_programing_learning_support/

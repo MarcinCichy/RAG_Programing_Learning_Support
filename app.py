@@ -1,25 +1,27 @@
 import json
 from flask import Flask, render_template, request, jsonify
-from rag_engine import generate_answer
-from sentence_transformers import SentenceTransformer
-
-# Inicjalizacja modelu i danych
-from main import simplified_documents, index
+import os
+from pathlib import Path
+from ai_service import answer_question, availability
 
 app = Flask(__name__)
 
-CONVERSATIONS_FILE = "conversations.json"
+CONVERSATIONS_FILE = os.getenv("RAG_CONVERSATIONS_FILE", "conversations.json")
 
 def load_conversations():
     try:
-        with open(CONVERSATIONS_FILE, "r") as file:
+        with open(CONVERSATIONS_FILE, "r", encoding="utf-8") as file:
             return json.load(file)
     except FileNotFoundError:
         return {}
 
 def save_conversations():
-    with open(CONVERSATIONS_FILE, "w") as file:
+    path = Path(CONVERSATIONS_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with open(temporary, "w", encoding="utf-8") as file:
         json.dump(conversations, file, indent=4)
+    os.replace(temporary, path)
 
 conversations = load_conversations()
 current_conversation_id = None
@@ -30,12 +32,15 @@ def home():
     # Przekazujemy do szablonu listę konwersacji oraz aktualnie wybraną konwersację
     return render_template("index.html",
                            conversations=list(conversations.keys()),
-                           current_conversation=current_conversation_id)
+                           current_conversation=current_conversation_id,
+                           ai_unavailable=availability())
 
 @app.route("/new_conversation", methods=["POST"])
 def new_conversation():
     global current_conversation_id
-    current_conversation_id = str(len(conversations) + 1)
+    current_conversation_id = str(max((int(key) for key in conversations if key.isdigit()), default=0) + 1)
+    while current_conversation_id in conversations:
+        current_conversation_id = str(int(current_conversation_id) + 1)
     conversations[current_conversation_id] = []
     save_conversations()
     return jsonify({"conversation_id": current_conversation_id, "conversations": list(conversations.keys())})
@@ -62,9 +67,9 @@ def ask_question():
     global current_conversation_id
     user_question = request.form["question"]
 
-    answer = generate_answer(user_question, simplified_documents, index, SentenceTransformer('all-MiniLM-L6-v2'))
+    answer = answer_question(user_question)
 
-    if current_conversation_id:
+    if current_conversation_id in conversations:
         conversations[current_conversation_id].append({"user": user_question, "bot": answer})
         save_conversations()
 
@@ -79,9 +84,7 @@ def reset_chat():
     return jsonify({"status": "reset"})
 
 def get_openai_balance():
-    # UWAGA: W tej funkcji należy zaimplementować pobieranie rzeczywistego salda konta OpenAI.
-    # Na potrzeby przykładu zwracamy przykładową wartość.
-    return "100 USD"
+    return "Niedost\u0119pne (aplikacja nie pobiera salda)"
 
 @app.route("/exit", methods=["POST"])
 def exit_app():

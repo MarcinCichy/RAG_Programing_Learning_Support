@@ -1,0 +1,16 @@
+services:
+  rag:
+    build: .
+    ports:
+      - "5010:5010"
+    env_file:
+      - .env
+    environment:
+      RAG_INDEX_DIR: /data/index
+      RAG_CONVERSATIONS_FILE: /data/conversations.json
+      RAG_MODEL_CACHE: /models
+      RAG_OFFLINE: "1"
+    volumes:
+      - ./data:/data
+      - ./model-cache:/models:ro
+    restart: unless-stopped
