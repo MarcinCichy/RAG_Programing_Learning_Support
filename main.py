@@ -7,7 +7,7 @@ def run_console_interface():
         question = input("Zadaj pytanie (lub wpisz 'exit'): ")
         if question.lower() == "exit":
             break
-        print("\nOdpowiedź:", answer_question(question))
+        print("\nOdpowiedź:", answer_question(question).answer)
 
 
 if __name__ == "__main__":

@@ -1,11 +1,19 @@
 """Lazy runtime state, isolated from preparation and conversation history."""
 import os
+from dataclasses import dataclass
 from threading import Lock
 from index_store import index_dir, load_index, load_manifest
 from rag_engine import generate_answer
 
 _data = None
 _lock = Lock()
+
+
+@dataclass(frozen=True)
+class AnswerResult:
+    answer: str
+    success: bool
+    http_status: int = 200
 
 
 def availability():
@@ -21,17 +29,21 @@ def availability():
 def answer_question(question):
     global _data
     if not question.strip():
-        return "Proszę zadać pytanie."
+        return AnswerResult("Proszę zadać pytanie.", False, 400)
     unavailable = availability()
     if unavailable:
-        return unavailable
+        return AnswerResult(unavailable, False, 503)
     try:
         with _lock:
             if _data is None:
                 _data = load_index()
             documents, index = _data
             # A single worker and lock bound concurrent inference memory usage on the Pi.
-            return generate_answer(question, documents, index)
+            answer = generate_answer(question, documents, index)
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("Empty AI response")
+            return AnswerResult(answer, True)
     except Exception:
-        return ("Funkcje AI są chwilowo niedostępne. Sprawdź indeks (check_index.py), "
-                "lokalny model, konfigurację API i połączenie. Historia rozmów działa.")
+        return AnswerResult(
+            "Funkcje AI są chwilowo niedostępne. Sprawdź indeks (check_index.py), "
+            "lokalny model, konfigurację API i połączenie. Historia rozmów działa.", False, 503)

@@ -1,5 +1,6 @@
 import importlib
 import json
+import shutil
 import subprocess
 import sys
 from argparse import Namespace
@@ -28,11 +29,17 @@ def isolated(monkeypatch, tmp_path):
     clear_client()
 
 
-def test_startup_never_imports_pdf_or_ai_dependencies(tmp_path):
+@pytest.mark.parametrize("configured_api", [False, True])
+def test_startup_never_imports_pdf_or_ai_dependencies(tmp_path, monkeypatch, configured_api):
+    if configured_api:
+        monkeypatch.setenv("OPENAI_API_KEY", "unit-test-placeholder")
     script = r'''
 import builtins
 import socket
+import os
+forbidden_operations = []
 def no_connection(*args, **kwargs):
+    forbidden_operations.append('network connection')
     raise AssertionError('Network connection during startup')
 socket.socket.connect = no_connection
 socket.create_connection = no_connection
@@ -40,6 +47,7 @@ real_import = builtins.__import__
 def guarded(name, *args, **kwargs):
     if name.split('.')[0] in {'openai', 'PyPDF2', 'sentence_transformers', 'faiss',
                               'tiktoken', 'pdf_processor', 'prepare_index'}:
+        forbidden_operations.append('import ' + name)
         raise AssertionError('Forbidden startup import: ' + name)
     return real_import(name, *args, **kwargs)
 builtins.__import__ = guarded
@@ -47,9 +55,11 @@ import app
 import main
 client = app.app.test_client()
 assert client.get('/').status_code == 200
-assert 'OPENAI_API_KEY' in client.post('/ask', data={'question': 'Frogger?'}).json['answer']
+answer = client.post('/ask', data={'question': 'Frogger?'}).json['answer']
+assert ('indeksu' if os.getenv('OPENAI_API_KEY') else 'OPENAI_API_KEY') in answer
+assert not forbidden_operations, forbidden_operations
 '''
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
 
 
@@ -63,15 +73,16 @@ def web(monkeypatch, tmp_path):
     return app, app.app.test_client(), path
 
 
-def test_all_legacy_routes_and_history_format(web):
+def test_all_legacy_routes_and_history_format(web, monkeypatch):
     module, client, path = web
+    monkeypatch.setattr(module, "answer_question", lambda _: ai_service.AnswerResult("synthetic answer", True))
     assert client.get("/").status_code == 200
     assert client.post("/load_conversation", json={"conversation_id": "1"}).json["messages"] == [
         {"user": "stare", "bot": "dane"}]
     new = client.post("/new_conversation").json
     assert new["conversation_id"] == "4"  # No overwrite after deleting conversation 2.
     reply = client.post("/ask", data={"question": "Python?"}).json
-    assert "niedostępne" in reply["answer"]
+    assert reply["answer"] == "synthetic answer"
     stored = json.loads(path.read_text(encoding="utf-8"))
     assert stored["1"] == [{"user": "stare", "bot": "dane"}]
     assert stored["4"] == [{"user": "Python?", "bot": reply["answer"]}]
@@ -86,13 +97,152 @@ def test_all_legacy_routes_and_history_format(web):
 
 
 def test_missing_index_and_invalid_runtime_are_friendly(web, monkeypatch):
-    _, client, _ = web
+    module, client, path = web
+    client.post("/load_conversation", json={"conversation_id": "1"})
+    before = path.read_bytes()
+    memory = json.loads(json.dumps(module.conversations))
     monkeypatch.setenv("OPENAI_API_KEY", "unit-test-placeholder")
-    assert "indeksu" in client.post("/ask", data={"question": "Frogger?"}).json["answer"]
+    response = client.post("/ask", data={"question": "Frogger?"})
+    assert response.status_code == 503 and "indeksu" in response.json["answer"]
     monkeypatch.setattr(ai_service, "availability", lambda: None)
     monkeypatch.setattr(ai_service, "load_index", Mock(side_effect=RuntimeError("private exception")))
-    answer = client.post("/ask", data={"question": "Frogger?"}).json["answer"]
+    response = client.post("/ask", data={"question": "Frogger?"})
+    answer = response.json["answer"]
+    assert response.status_code == 503
     assert "chwilowo niedostępne" in answer and "private exception" not in answer
+    assert path.read_bytes() == before and module.conversations == memory
+
+
+@pytest.mark.parametrize("key", [None, "", "  "])
+def test_ask_without_key_preserves_old_messages_and_skips_ai(web, monkeypatch, key):
+    module, client, path = web
+    if key is not None:
+        monkeypatch.setenv("OPENAI_API_KEY", key)
+    forbidden = Mock(side_effect=AssertionError("No AI operation is allowed without a key"))
+    monkeypatch.setattr(ai_service, "load_index", forbidden)
+    monkeypatch.setattr(ai_service, "generate_answer", forbidden)
+    monkeypatch.setattr(rag_engine, "get_embedding_model", forbidden)
+    monkeypatch.setattr(rag_engine, "get_client", forbidden)
+    before = path.read_bytes()
+    memory = json.loads(json.dumps(module.conversations))
+    monkeypatch.setattr(module, "save_conversations", forbidden)
+    client.post("/load_conversation", json={"conversation_id": "1"})
+    response = client.post("/ask", data={"question": "Jak stworzyć żabę?"})
+    assert response.status_code == 503
+    assert "OPENAI_API_KEY" in response.json["answer"]
+    assert path.read_bytes() == before
+    assert module.conversations == memory
+    forbidden.assert_not_called()
+
+
+@pytest.mark.parametrize("request_kwargs", [
+    {"data": {}}, {"data": {"question": ""}}, {"data": {"question": " \n\t"}},
+    {"json": {"question": None}}, {"json": {"question": ["bad"]}},
+    {"data": "not a form", "content_type": "text/plain"},
+    {"data": "{bad json", "content_type": "application/json"},
+])
+def test_invalid_ask_leaves_history_byte_for_byte_unchanged(web, monkeypatch, request_kwargs):
+    module, client, path = web
+    client.post("/load_conversation", json={"conversation_id": "1"})
+    before = path.read_bytes()
+    memory = json.loads(json.dumps(module.conversations))
+    forbidden = Mock(side_effect=AssertionError("Invalid query must not call AI"))
+    monkeypatch.setattr(module, "answer_question", forbidden)
+    response = client.post("/ask", **request_kwargs)
+    assert response.status_code == 400
+    assert isinstance(response.json["answer"], str)
+    assert path.read_bytes() == before
+    assert module.conversations == memory
+    forbidden.assert_not_called()
+
+
+def test_failed_history_replace_rolls_back_memory_and_preserves_file(web, monkeypatch):
+    module, client, path = web
+    client.post("/load_conversation", json={"conversation_id": "1"})
+    before = path.read_bytes()
+    memory = json.loads(json.dumps(module.conversations))
+    monkeypatch.setattr(module, "answer_question", lambda _: ai_service.AnswerResult("synthetic answer", True))
+    monkeypatch.setattr(module.os, "replace", Mock(side_effect=PermissionError("synthetic denial")))
+    response = client.post("/ask", data={"question": "Frogger?"})
+    assert response.status_code == 503
+    assert "zapisać" in response.json["answer"]
+    assert path.read_bytes() == before
+    assert module.conversations == memory
+
+
+@pytest.mark.parametrize("error", [TimeoutError("private error"), RuntimeError("private API error")])
+def test_mocked_api_failure_preserves_previous_history(web, monkeypatch, error):
+    module, client, path = web
+    client.post("/load_conversation", json={"conversation_id": "1"})
+    monkeypatch.setattr(ai_service, "availability", lambda: None)
+    monkeypatch.setattr(ai_service, "load_index", lambda: (["synthetic"], object()))
+    monkeypatch.setattr(ai_service, "generate_answer", Mock(side_effect=error))
+    before = path.read_bytes()
+    memory = json.loads(json.dumps(module.conversations))
+    save = Mock(side_effect=AssertionError("Failed exchange must not be saved"))
+    monkeypatch.setattr(module, "save_conversations", save)
+    response = client.post("/ask", data={"question": "Frogger?"})
+    assert response.status_code == 503
+    assert "chwilowo niedostępne" in response.json["answer"]
+    assert "private error" not in response.json["answer"]
+    assert path.read_bytes() == before
+    assert module.conversations == memory
+    save.assert_not_called()
+
+
+def test_model_loading_failure_preserves_history(web, monkeypatch):
+    module, client, path = web
+    client.post("/load_conversation", json={"conversation_id": "1"})
+    before = path.read_bytes()
+    memory = json.loads(json.dumps(module.conversations))
+    monkeypatch.setattr(ai_service, "availability", lambda: None)
+    monkeypatch.setattr(ai_service, "load_index", lambda: (["synthetic"], object()))
+    monkeypatch.setattr(rag_engine, "get_embedding_model", Mock(side_effect=OSError("private model error")))
+    forbidden = Mock(side_effect=AssertionError("Must not call SDK or save"))
+    monkeypatch.setattr(rag_engine, "get_client", forbidden)
+    monkeypatch.setattr(module, "save_conversations", forbidden)
+    response = client.post("/ask", data={"question": "Frogger?"})
+    assert response.status_code == 503 and "private model error" not in response.json["answer"]
+    assert path.read_bytes() == before and module.conversations == memory
+    forbidden.assert_not_called()
+
+
+@pytest.mark.parametrize("answer", [None, "", " \n"])
+def test_empty_generated_response_is_failure_without_history(web, monkeypatch, answer):
+    module, client, path = web
+    client.post("/load_conversation", json={"conversation_id": "1"})
+    before = path.read_bytes()
+    memory = json.loads(json.dumps(module.conversations))
+    monkeypatch.setattr(ai_service, "availability", lambda: None)
+    monkeypatch.setattr(ai_service, "load_index", lambda: (["synthetic"], object()))
+    monkeypatch.setattr(ai_service, "generate_answer", lambda *a: answer)
+    response = client.post("/ask", data={"question": "Frogger?"})
+    assert response.status_code == 503
+    assert path.read_bytes() == before and module.conversations == memory
+
+
+def test_success_is_saved_once_without_classifying_response_text(web, monkeypatch):
+    module, client, path = web
+    client.post("/load_conversation", json={"conversation_id": "1"})
+    before = json.loads(path.read_text(encoding="utf-8"))
+    monkeypatch.setattr(ai_service, "availability", lambda: None)
+    monkeypatch.setattr(ai_service, "load_index", lambda: (["synthetic"], object()))
+    # Even a lesson discussing an error message must be treated as a successful answer.
+    answer = "Komunikat 'Funkcje AI są niedostępne' oznacza brak konfiguracji."
+    monkeypatch.setattr(ai_service, "generate_answer", lambda *a: answer)
+    response = client.post("/ask", data={"question": "Wyjaśnij komunikat błędu"})
+    assert response.status_code == 200 and response.json["answer"] == answer
+    before["1"].append({"user": "Wyjaśnij komunikat błędu", "bot": answer})
+    assert json.loads(path.read_text(encoding="utf-8")) == before
+    assert module.conversations == before
+
+
+def test_ask_without_selected_conversation_does_not_write_history(web):
+    _, client, path = web
+    before = path.read_bytes()
+    response = client.post("/ask", data={"question": "Frogger?"})
+    assert response.status_code == 503 and "OPENAI_API_KEY" in response.json["answer"]
+    assert path.read_bytes() == before
 
 
 def test_service_loads_runtime_once(monkeypatch):
@@ -101,10 +251,97 @@ def test_service_loads_runtime_once(monkeypatch):
     answer = Mock(return_value="odpowiedź")
     monkeypatch.setattr(ai_service, "load_index", load)
     monkeypatch.setattr(ai_service, "generate_answer", answer)
-    assert ai_service.answer_question("pierwsze") == "odpowiedź"
-    assert ai_service.answer_question("drugie") == "odpowiedź"
+    assert ai_service.answer_question("pierwsze") == ai_service.AnswerResult("odpowiedź", True)
+    assert ai_service.answer_question("drugie") == ai_service.AnswerResult("odpowiedź", True)
     load.assert_called_once()
     assert answer.call_count == 2
+
+
+@pytest.mark.parametrize("status", [200, 400, 503])
+def test_frontend_renders_actual_ask_json_for_success_and_http_errors(web, monkeypatch, status):
+    module, client, _ = web
+    if status == 200:
+        monkeypatch.setattr(module, "answer_question", lambda _: ai_service.AnswerResult("synthetic answer", True))
+    response = client.post("/ask", data={"question": "" if status == 400 else "Frogger?"})
+    assert response.status_code == status
+    assert set(response.json) == {"question", "answer"}
+    run_frontend_harness({"status": status, "body": response.json})
+
+
+def run_frontend_harness(data):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is required to exercise the existing frontend handler")
+    result = subprocess.run([node, str(Path(__file__).with_name("frontend_ask_harness.js"))],
+                            input=json.dumps(data),
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+XSS_PAYLOADS = [
+    '<img src=x onerror="globalThis.xss=1">',
+    '<svg onload="globalThis.xss=1"></svg>',
+    '</code></pre><script>globalThis.xss=1</script>',
+    '<a href="javascript:globalThis.xss=1">klik</a>',
+    '&lt;img src=x onerror="globalThis.xss=1"&gt;',
+    '\"><iframe srcdoc="<script>parent.xss=1</script>"></iframe>',
+]
+
+
+@pytest.mark.parametrize("status", [200, 400, 503])
+@pytest.mark.parametrize("payload", XSS_PAYLOADS)
+def test_frontend_ask_displays_untrusted_text_and_code_without_parsing_html(status, payload):
+    answer = payload + "\n\n```python\n" + payload + "\n```\nKoniec"
+    run_frontend_harness({"status": status, "question": payload + "\nPytanie",
+                          "body": {"question": payload, "answer": answer}, "codes": [payload + "\n"]})
+
+
+@pytest.mark.parametrize("payload", XSS_PAYLOADS)
+def test_frontend_history_displays_untrusted_messages_and_code_without_parsing_html(payload):
+    run_frontend_harness({"scenario": "history", "status": 200,
+                          "body": {"messages": [
+                              {"user": payload, "bot": payload + "\nDrugi wiersz"},
+                              {"user": payload, "bot": "```python\n" + payload + "\n```"}]},
+                          "codes": [payload + "\n"]})
+
+
+@pytest.mark.parametrize("highlight", [True, False])
+def test_frontend_preserves_newlines_multiple_code_blocks_and_optional_highlighting(highlight):
+    run_frontend_harness({"status": 200, "highlight": highlight,
+                          "body": {"answer": "Pierwszy\n\nDrugi\n```python\nprint('<żaba>')\n```\n"
+                                              "Dalej\n```print('dwa')```"},
+                          "codes": ["print('<żaba>')\n", "print('dwa')"]})
+
+
+def test_frontend_unclosed_code_fence_is_safe():
+    run_frontend_harness({"status": 200,
+                          "body": {"answer": "Przykład\n```python\n" + XSS_PAYLOADS[0]},
+                          "codes": [XSS_PAYLOADS[0]]})
+
+
+def test_frontend_exit_summary_displays_all_response_fields_as_text():
+    run_frontend_harness({"scenario": "exit", "status": 200, "body": {
+        "message": XSS_PAYLOADS[0], "conversation_count": XSS_PAYLOADS[1],
+        "questions_asked": XSS_PAYLOADS[2], "openai_balance": XSS_PAYLOADS[3]}})
+
+
+def test_home_escapes_untrusted_conversation_identifiers_in_inline_script(web):
+    module, client, _ = web
+    payload = '</script><img src=x onerror="globalThis.xss=1">'
+    module.conversations[payload] = []  # Synthetic in-memory fixture only; no file save.
+    module.current_conversation_id = payload
+    html = client.get("/").get_data(as_text=True)
+    assert payload not in html
+    assert r"\u003c/script\u003e" in html
+
+
+def test_console_prints_result_message(monkeypatch, capsys):
+    import main
+    questions = iter(["Frogger?", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(questions))
+    monkeypatch.setattr(main, "answer_question", lambda _: ai_service.AnswerResult("synthetic error", False, 503))
+    main.run_console_interface()
+    assert "synthetic error" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("kwargs", [{"start_page": 0}, {"end_page": 0},

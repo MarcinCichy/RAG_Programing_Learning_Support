@@ -65,13 +65,24 @@ def delete_conversation():
 @app.route("/ask", methods=["POST"])
 def ask_question():
     global current_conversation_id
-    user_question = request.form["question"]
+    user_question = request.form.get("question", "")
+    if not user_question.strip():
+        return jsonify({"question": user_question, "answer": "Proszę zadać pytanie."}), 400
 
-    answer = answer_question(user_question)
+    result = answer_question(user_question)
+    if not result.success:
+        return jsonify({"question": user_question, "answer": result.answer}), result.http_status
+    answer = result.answer
 
     if current_conversation_id in conversations:
         conversations[current_conversation_id].append({"user": user_question, "bot": answer})
-        save_conversations()
+        try:
+            save_conversations()
+        except OSError:
+            # Atomic file replacement preserves the previous file; also roll back memory.
+            conversations[current_conversation_id].pop()
+            return jsonify({"question": user_question,
+                            "answer": "Nie udało się zapisać rozmowy. Spróbuj ponownie."}), 503
 
     return jsonify({"question": user_question, "answer": answer})
 

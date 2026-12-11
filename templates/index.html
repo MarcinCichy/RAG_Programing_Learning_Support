@@ -47,9 +47,43 @@
         const newConversationButton = document.getElementById("new-conversation");
         const form = document.getElementById("question-form");
 
+        // Message contents are untrusted: create text nodes, never parse them as HTML.
+        function appendTextWithBreaks(parent, text) {
+            String(text ?? "").split("\n").forEach((line, index) => {
+                if (index > 0) parent.appendChild(document.createElement("br"));
+                parent.appendChild(document.createTextNode(line));
+            });
+        }
+
+        function appendUserMessage(text) {
+            const message = document.createElement("div");
+            message.className = "user-message";
+            appendTextWithBreaks(message, `Ty: ${text}`);
+            messagesDiv.appendChild(message);
+        }
+
+        function appendBotMessage(text) {
+            const message = document.createElement("div");
+            message.className = "bot-message";
+            String(text ?? "").split(/```/).forEach((block, index) => {
+                if (index % 2 === 0) {
+                    appendTextWithBreaks(message, block);
+                } else {
+                    const pre = document.createElement("pre");
+                    const code = document.createElement("code");
+                    code.className = "language-python";
+                    code.textContent = block.replace(/^python\r?\n/, "");
+                    pre.appendChild(code);
+                    message.appendChild(pre);
+                    if (window.hljs) window.hljs.highlightElement(code);
+                }
+            });
+            messagesDiv.appendChild(message);
+        }
+
         // Funkcja renderująca listę konwersacji – podświetlamy aktywną
         function renderConversations(conversations) {
-            conversationListElement.innerHTML = "";
+            conversationListElement.replaceChildren();
             conversations.forEach(id => {
                 const li = document.createElement("li");
                 // Jeśli dana konwersacja jest aktualnie wybrana, dodajemy klasę "active"
@@ -84,28 +118,10 @@
             const data = await response.json();
             currentConversation = id; // ustawiamy aktywną konwersację
             renderConversations(conversationList);
-            messagesDiv.innerHTML = "";
+            messagesDiv.replaceChildren();
             data.messages.forEach(message => {
-                const userMessage = document.createElement("div");
-                userMessage.className = "user-message";
-                userMessage.textContent = `Ty: ${message.user}`;
-                messagesDiv.appendChild(userMessage);
-
-                const botMessage = document.createElement("div");
-                botMessage.className = "bot-message";
-                botMessage.innerHTML = message.bot.replace(/\n/g, "<br>");
-                if (message.bot.includes("```")) {
-                    const codeBlocks = message.bot.split(/```/);
-                    codeBlocks.forEach((block, index) => {
-                        if (index % 2 === 1) {
-                            const codeElement = document.createElement("pre");
-                            codeElement.innerHTML = `<code class="language-python">${block}</code>`;
-                            botMessage.appendChild(codeElement);
-                            hljs.highlightElement(codeElement);
-                        }
-                    });
-                }
-                messagesDiv.appendChild(botMessage);
+                appendUserMessage(message.user);
+                appendBotMessage(message.bot);
             });
         }
 
@@ -122,7 +138,7 @@
             // Jeśli usunięta konwersacja była aktywna – czyścimy zmienną
             if (id === currentConversation) {
                 currentConversation = null;
-                messagesDiv.innerHTML = "";
+                messagesDiv.replaceChildren();
             }
             renderConversations(conversationList);
         }
@@ -135,7 +151,7 @@
             conversationList = data.conversations;
             currentConversation = data.conversation_id;
             renderConversations(conversationList);
-            messagesDiv.innerHTML = "";
+            messagesDiv.replaceChildren();
         }
 
         // Obsługa wysyłania pytania
@@ -143,10 +159,7 @@
             e.preventDefault();
             const question = document.getElementById("question").value;
 
-            const userMessage = document.createElement("div");
-            userMessage.className = "user-message";
-            userMessage.textContent = `Ty: ${question}`;
-            messagesDiv.appendChild(userMessage);
+            appendUserMessage(question);
 
             const response = await fetch("/ask", {
                 method: "POST",
@@ -155,21 +168,7 @@
             });
 
             const data = await response.json();
-            const botMessage = document.createElement("div");
-            botMessage.className = "bot-message";
-            botMessage.innerHTML = data.answer.replace(/\n/g, "<br>");
-            if (data.answer.includes("```")) {
-                const codeBlocks = data.answer.split(/```/);
-                codeBlocks.forEach((block, index) => {
-                    if (index % 2 === 1) {
-                        const codeElement = document.createElement("pre");
-                        codeElement.innerHTML = `<code class="language-python">${block}</code>`;
-                        botMessage.appendChild(codeElement);
-                        hljs.highlightElement(codeElement);
-                    }
-                });
-            }
-            messagesDiv.appendChild(botMessage);
+            appendBotMessage(data.answer);
             document.getElementById("question").value = "";
         });
 
@@ -177,7 +176,7 @@
 
         document.getElementById("reset-button").addEventListener("click", async () => {
             await fetch("/reset", { method: "POST" });
-            messagesDiv.innerHTML = "";
+            messagesDiv.replaceChildren();
         });
 
         document.getElementById("exit-button").addEventListener("click", async () => {
@@ -186,10 +185,13 @@
 
             const botMessage = document.createElement("div");
             botMessage.className = "bot-message";
-            botMessage.innerHTML = `<strong>${data.message}</strong><br>
-                Liczba konwersacji: ${data.conversation_count}<br>
-                Liczba zadanych pytań: ${data.questions_asked}<br>
-                Saldo OpenAI: ${data.openai_balance}`;
+            const title = document.createElement("strong");
+            title.textContent = data.message;
+            botMessage.appendChild(title);
+            appendTextWithBreaks(botMessage,
+                `\nLiczba konwersacji: ${data.conversation_count}\n` +
+                `Liczba zadanych pytań: ${data.questions_asked}\n` +
+                `Saldo OpenAI: ${data.openai_balance}`);
             messagesDiv.appendChild(botMessage);
 
             // Opcjonalnie: wyłącz interakcje
