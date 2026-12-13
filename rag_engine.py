@@ -1,10 +1,12 @@
 """Runtime RAG: imports never process PDFs or connect to OpenAI."""
 import os
+import json
+from pathlib import Path
 from functools import lru_cache
 from threading import Lock
 
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
-EMBEDDING_REVISION = "c21050a7ef692090620a6d037dd736908f9c7cf6"
+EMBEDDING_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 # Byte budgets avoid extra tokenizer state/downloads and bound Unicode content too.
 MAX_HISTORY_TURNS = 3
 MAX_HISTORY_BYTES = 4096
@@ -60,15 +62,59 @@ def question_error(question):
     return None
 
 
+class EmbeddingModelUnavailableError(RuntimeError):
+    """The exact pinned snapshot is unavailable; never fall back to another revision."""
+
+
+class EmbeddingModelConfigurationError(RuntimeError):
+    """A snapshot lacks the full SentenceTransformers pipeline."""
+
+
+def embedding_snapshot(cache_folder=None, offline=True):
+    from huggingface_hub import snapshot_download
+    try:
+        snapshot = Path(snapshot_download(
+            repo_id="sentence-transformers/" + EMBEDDING_MODEL, revision=EMBEDDING_REVISION,
+            cache_dir=cache_folder, local_files_only=offline, token=False,
+            allow_patterns=["*.json", "vocab.txt", "model.safetensors", "1_Pooling/config.json"]))
+    except Exception:
+        raise EmbeddingModelUnavailableError("Pinned embedding snapshot unavailable") from None
+    # Checking modules before construction prevents SentenceTransformer's automatic mean-pooling fallback.
+    required = ("modules.json", "config_sentence_transformers.json", "sentence_bert_config.json",
+                "config.json", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
+                "vocab.txt", "model.safetensors", "1_Pooling/config.json")
+    try:
+        if snapshot.name != EMBEDDING_REVISION or not all((snapshot / name).is_file() for name in required):
+            raise ValueError("Incomplete pinned snapshot")
+        modules = json.loads((snapshot / "modules.json").read_text(encoding="utf-8"))
+        expected = [("0", "", "Transformer"), ("1", "1_Pooling", "Pooling"),
+                    ("2", "2_Normalize", "Normalize")]
+        if [(m["name"], m["path"], m["type"]) for m in modules] != [
+                (name, path, "sentence_transformers.models." + kind) for name, path, kind in expected]:
+            raise ValueError("Unexpected embedding pipeline")
+        pooling = json.loads((snapshot / "1_Pooling/config.json").read_text(encoding="utf-8"))
+        if pooling.get("word_embedding_dimension") != 384 or pooling.get("pooling_mode_mean_tokens") is not True:
+            raise ValueError("Unexpected pooling configuration")
+    except (OSError, ValueError, KeyError, TypeError):
+        raise EmbeddingModelConfigurationError("Invalid SentenceTransformers snapshot") from None
+    return snapshot
+
+
+def load_embedding_model(cache_folder=None, offline=True):
+    snapshot = embedding_snapshot(cache_folder, offline)
+    from sentence_transformers import SentenceTransformer
+    model = SentenceTransformer(str(snapshot), device="cpu", local_files_only=True, trust_remote_code=False)
+    if ([type(module).__name__ for module in model._modules.values()] != ["Transformer", "Pooling", "Normalize"]
+            or model.get_sentence_embedding_dimension() != 384):
+        raise EmbeddingModelConfigurationError("Unexpected loaded embedding pipeline")
+    return model
+
+
 def get_embedding_model():
     global _model
     with _model_lock:
         if _model is None:
-            from sentence_transformers import SentenceTransformer
-            _model = SentenceTransformer(
-                EMBEDDING_MODEL, revision=EMBEDDING_REVISION,
-                device="cpu", cache_folder=os.getenv("RAG_MODEL_CACHE"),
-                local_files_only=os.getenv("RAG_OFFLINE", "1") == "1")
+            _model = load_embedding_model(os.getenv("RAG_MODEL_CACHE"), os.getenv("RAG_OFFLINE", "1") == "1")
     return _model
 
 

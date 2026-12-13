@@ -28,7 +28,10 @@ def load_manifest(root, generation=None):
         raise ValueError("Nieobsługiwany format indeksu")
     if hashlib.sha256(json.dumps(manifest["config"], sort_keys=True).encode()).hexdigest() != pointer:
         raise ValueError("Uszkodzony manifest")
-    for name in ("documents.json", "index.faiss"):
+    names = ["documents.json", "index.faiss"]
+    if "verification.json" in manifest["sha256"]:
+        names.append("verification.json")
+    for name in names:
         if digest(folder / name) != manifest["sha256"][name]:
             raise ValueError("Uszkodzone dane indeksu")
     return folder, manifest

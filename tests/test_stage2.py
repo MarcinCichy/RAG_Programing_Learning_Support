@@ -31,6 +31,7 @@ def runtime(monkeypatch, tmp_path):
     monkeypatch.setattr(ai_service, "availability", lambda: None)
     embedding = SimpleNamespace(encode=Mock(return_value=Array([[0.0] * 384])))
     monkeypatch.setattr(rag_engine, "get_embedding_model", lambda: embedding)
+    monkeypatch.setattr(ai_service, "get_embedding_model", lambda: embedding)
     index = SimpleNamespace(search=Mock(return_value=([[0.0, 1.0]], [[0, 1]])))
     documents = ["FRAGMENT KSIĄŻKI: przeszkody i kolizje.", "FRAGMENT KSIĄŻKI: ruch żaby."]
     monkeypatch.setattr(ai_service, "load_index", lambda: (documents, index))

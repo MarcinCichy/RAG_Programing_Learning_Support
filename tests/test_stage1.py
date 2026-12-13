@@ -22,6 +22,7 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("RAG_INDEX_DIR", str(tmp_path / "index"))
     monkeypatch.setenv("RAG_CONVERSATIONS_FILE", str(tmp_path / "conversations.json"))
     monkeypatch.setattr(ai_service, "_data", None)
+    monkeypatch.setattr(ai_service, "get_embedding_model", lambda: object())
     monkeypatch.setattr(rag_engine, "_model", None)
     clear_client = rag_engine.get_client.cache_clear
     clear_client()
@@ -483,10 +484,10 @@ def test_interrupted_simplification_resumes_without_repaying(monkeypatch, tmp_pa
 
 def test_lazy_embedding_singleton(monkeypatch):
     constructor = Mock(return_value=object())
-    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=constructor))
+    monkeypatch.setattr(rag_engine, "load_embedding_model", constructor)
     assert rag_engine.get_embedding_model() is rag_engine.get_embedding_model()
     constructor.assert_called_once()
-    assert constructor.call_args.kwargs["local_files_only"] is True
+    assert constructor.call_args.args[1] is True
 
 
 def test_truncated_simplification_is_not_accepted(monkeypatch):
