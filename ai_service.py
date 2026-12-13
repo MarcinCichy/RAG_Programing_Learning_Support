@@ -1,9 +1,9 @@
-"""Lazy runtime state, isolated from preparation and conversation history."""
+"""Lazy RAG runtime; conversation context is supplied per request and never cached here."""
 import os
 from dataclasses import dataclass
 from threading import Lock
 from index_store import index_dir, load_index, load_manifest
-from rag_engine import generate_answer
+from rag_engine import generate_answer, question_error
 
 _data = None
 _lock = Lock()
@@ -26,10 +26,11 @@ def availability():
     return None
 
 
-def answer_question(question):
+def answer_question(question, history=None):
     global _data
-    if not question.strip():
-        return AnswerResult("Proszę zadać pytanie.", False, 400)
+    error = question_error(question)
+    if error:
+        return AnswerResult(error, False, 400)
     unavailable = availability()
     if unavailable:
         return AnswerResult(unavailable, False, 503)
@@ -39,7 +40,7 @@ def answer_question(question):
                 _data = load_index()
             documents, index = _data
             # A single worker and lock bound concurrent inference memory usage on the Pi.
-            answer = generate_answer(question, documents, index)
+            answer = generate_answer(question, documents, index, history=history)
             if not isinstance(answer, str) or not answer.strip():
                 raise ValueError("Empty AI response")
             return AnswerResult(answer, True)

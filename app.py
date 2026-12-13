@@ -3,6 +3,7 @@ from flask import Flask, render_template, request, jsonify
 import os
 from pathlib import Path
 from ai_service import answer_question, availability
+from rag_engine import bounded_history, question_error
 
 app = Flask(__name__)
 
@@ -66,21 +67,26 @@ def delete_conversation():
 def ask_question():
     global current_conversation_id
     user_question = request.form.get("question", "")
-    if not user_question.strip():
-        return jsonify({"question": user_question, "answer": "Proszę zadać pytanie."}), 400
+    error = question_error(user_question)
+    if error:
+        return jsonify({"question": user_question, "answer": error}), 400
 
-    result = answer_question(user_question)
+    # Bind context and persistence to the same conversation even if selection changes while AI runs.
+    conversation_id = current_conversation_id
+    conversation = conversations.get(conversation_id)
+    history = bounded_history(conversation)
+    result = answer_question(user_question, history=history)
     if not result.success:
         return jsonify({"question": user_question, "answer": result.answer}), result.http_status
     answer = result.answer
 
-    if current_conversation_id in conversations:
-        conversations[current_conversation_id].append({"user": user_question, "bot": answer})
+    if conversation is not None and conversations.get(conversation_id) is conversation:
+        conversation.append({"user": user_question, "bot": answer})
         try:
             save_conversations()
         except OSError:
             # Atomic file replacement preserves the previous file; also roll back memory.
-            conversations[current_conversation_id].pop()
+            conversation.pop()
             return jsonify({"question": user_question,
                             "answer": "Nie udało się zapisać rozmowy. Spróbuj ponownie."}), 503
 

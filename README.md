@@ -4,7 +4,34 @@ Asystent dla 13-letniego dziecka, oparty na „Code the Classics”. Odpowiedzi 
 
 ![Interfejs](Screenshots/screenshot1.png)
 
-Etap 1 oddziela przygotowanie PDF od aplikacji. Import `app`, `main` ani `rag_engine` nie przetwarza PDF, nie inicjalizuje OpenAI ani SentenceTransformer. Flask ładuje gotowy indeks przy pierwszym pytaniu wymagającym AI. Jeden model `all-MiniLM-L6-v2` jest inicjalizowany dopiero wtedy i współdzielony w procesie. Historia rozmów nie jest przekazywana do AI.
+Etap 1 oddziela przygotowanie PDF od aplikacji. Import `app`, `main` ani `rag_engine` nie przetwarza PDF, nie inicjalizuje OpenAI ani SentenceTransformer. Flask ładuje gotowy indeks przy pierwszym pytaniu wymagającym AI. Jeden model `all-MiniLM-L6-v2` jest inicjalizowany dopiero wtedy i współdzielony w procesie. Etap 2 dodaje ograniczony kontekst aktualnie wybranej rozmowy opisany poniżej.
+
+## Etap 2 — kontekst bieżącej rozmowy
+
+Przy `/ask` aplikacja zapamiętuje identyfikator wybranej rozmowy i tworzy małą kopię jej ostatnich wymian. Do OpenAI przekazywany jest prompt edukacyjny, wcześniejsze wiadomości w kolejności `user`/`assistant` oraz aktualne pytanie z fragmentami książki pobranymi przez FAISS. Przykład: pytanie „A jak teraz dodać przeszkody?” otrzymuje kontekst wcześniejszego pytania o poruszanie żabą. Wyszukiwanie FAISS nadal korzysta z bieżącego pytania; historyczne wiadomości są dodatkowym kontekstem odpowiedzi.
+
+Limity są stałymi w `rag_engine.py`:
+
+| Składnik | Limit |
+| --- | --- |
+| Ostatnie wymiany | 3 kompletne pary, maksymalnie 6 wcześniejszych wiadomości |
+| Historia łącznie | 4096 bajtów UTF-8 |
+| Pojedyncza wiadomość historyczna | 1024 bajty UTF-8 |
+| Materiał RAG w pytaniu | 4096 bajtów UTF-8, maksymalnie 2 wyniki FAISS |
+| Bieżące pytanie | 4096 bajtów UTF-8; przekroczenie zwraca HTTP 400 przed użyciem AI |
+| Odpowiedź OpenAI | 1024 tokeny, jak w etapie 1 |
+
+Dłuższe wiadomości historyczne i materiał są skracane z oznaczeniem `…`, na granicach znaków Unicode. Przy wyczerpaniu wspólnego budżetu starsze pary są pomijane w całości. Ograniczony wycinek może przeciąć zdanie lub blok kodu. Pary z brakującymi lub pustymi polami są pomijane; pozostałe pola zapisanych obiektów nie wyznaczają ról wiadomości. Wysłanie bieżącego pytania nie powoduje jego wcześniejszego dopisania do kontekstu.
+
+Łączny zmienny tekst wejściowy jest ograniczony do 12 KiB UTF-8, z dodatkowym stałym promptem i narzutem wiadomości API. Limity bajtowe działają również dla polskich znaków i emoji. Dokładna liczba rozliczanych tokenów zależy od modelu; limit bajtów nie jest dokładnym licznikiem tokenów. Obsługa historii nie ładuje dodatkowego tokenizera ani modelu. Poza istniejącą historią w pamięci przechowuje tylko niewielki wycinek dla danego żądania.
+
+Nowa, zresetowana, usunięta lub niewybrana rozmowa nie otrzymuje wcześniejszych wiadomości. Po przełączeniu rozmowy następne pytanie korzysta tylko z nowo wybranej historii. Odpowiedź jest zapisywana w tej samej rozmowie, której kontekst został użyty, nawet jeśli wybór zmieni się podczas pracy AI. Reset lub usunięcie tej rozmowy w trakcie zapytania nie przywraca jej dawnej zawartości.
+
+Wyłącznie udana odpowiedź z odpowiadającym pytaniem trafia do istniejącego formatu `conversations.json`. Błędy API i nieudany zapis nie trafiają do kolejnego kontekstu. Zachowano atomowy zapis, wycofanie zmian po błędzie, endpointy, JSON i zabezpieczenia XSS. Nie jest wymagana migracja historii, przebudowa indeksu ani zmiana konfiguracji Docker. Stary format nie zawiera statusu historycznych wymian; istniejących komunikatów technicznych zapisanych przez wcześniejsze wersje aplikacja nie usuwa ani nie rozpoznaje po treści.
+
+Aplikacja zachowuje dotychczasowy model jednego użytkownika i globalny wybór rozmowy. Interfejs konsolowy działa bez wybranej konwersacji i bez trwałej pamięci. Skuteczność odpowiedzi na pytania zależne od kontekstu wymaga późniejszej próby z rzeczywistym AI; testy offline potwierdzają skład żądań i izolację danych, nie jakość odpowiedzi modelu. Nie wykonano wdrożenia etapu 2 na Pi ani pomiarów jego zużycia RAM.
+
+Testy `tests/test_stage2.py` używają wyłącznie syntetycznych historii i mockowanego OpenAI. Obejmują ciągłość i kolejność wiadomości, izolację rozmów, nową rozmowę i reset, limity, zmianę wyboru podczas odpowiedzi, błędy API i zapisu oraz zachowanie FAISS. Uruchom cały zestaw w `.venv` z unikalnym `--basetemp`, według instrukcji w sekcji testów poniżej. Raport etapu 1 na końcu README jest zapisem wcześniejszej walidacji.
 
 ## Środowisko i instalacja
 

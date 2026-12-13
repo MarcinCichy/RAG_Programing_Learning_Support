@@ -75,7 +75,7 @@ def web(monkeypatch, tmp_path):
 
 def test_all_legacy_routes_and_history_format(web, monkeypatch):
     module, client, path = web
-    monkeypatch.setattr(module, "answer_question", lambda _: ai_service.AnswerResult("synthetic answer", True))
+    monkeypatch.setattr(module, "answer_question", lambda _, **kwargs: ai_service.AnswerResult("synthetic answer", True))
     assert client.get("/").status_code == 200
     assert client.post("/load_conversation", json={"conversation_id": "1"}).json["messages"] == [
         {"user": "stare", "bot": "dane"}]
@@ -161,7 +161,7 @@ def test_failed_history_replace_rolls_back_memory_and_preserves_file(web, monkey
     client.post("/load_conversation", json={"conversation_id": "1"})
     before = path.read_bytes()
     memory = json.loads(json.dumps(module.conversations))
-    monkeypatch.setattr(module, "answer_question", lambda _: ai_service.AnswerResult("synthetic answer", True))
+    monkeypatch.setattr(module, "answer_question", lambda _, **kwargs: ai_service.AnswerResult("synthetic answer", True))
     monkeypatch.setattr(module.os, "replace", Mock(side_effect=PermissionError("synthetic denial")))
     response = client.post("/ask", data={"question": "Frogger?"})
     assert response.status_code == 503
@@ -215,7 +215,7 @@ def test_empty_generated_response_is_failure_without_history(web, monkeypatch, a
     memory = json.loads(json.dumps(module.conversations))
     monkeypatch.setattr(ai_service, "availability", lambda: None)
     monkeypatch.setattr(ai_service, "load_index", lambda: (["synthetic"], object()))
-    monkeypatch.setattr(ai_service, "generate_answer", lambda *a: answer)
+    monkeypatch.setattr(ai_service, "generate_answer", lambda *a, **kwargs: answer)
     response = client.post("/ask", data={"question": "Frogger?"})
     assert response.status_code == 503
     assert path.read_bytes() == before and module.conversations == memory
@@ -229,7 +229,7 @@ def test_success_is_saved_once_without_classifying_response_text(web, monkeypatc
     monkeypatch.setattr(ai_service, "load_index", lambda: (["synthetic"], object()))
     # Even a lesson discussing an error message must be treated as a successful answer.
     answer = "Komunikat 'Funkcje AI są niedostępne' oznacza brak konfiguracji."
-    monkeypatch.setattr(ai_service, "generate_answer", lambda *a: answer)
+    monkeypatch.setattr(ai_service, "generate_answer", lambda *a, **kwargs: answer)
     response = client.post("/ask", data={"question": "Wyjaśnij komunikat błędu"})
     assert response.status_code == 200 and response.json["answer"] == answer
     before["1"].append({"user": "Wyjaśnij komunikat błędu", "bot": answer})
@@ -261,7 +261,7 @@ def test_service_loads_runtime_once(monkeypatch):
 def test_frontend_renders_actual_ask_json_for_success_and_http_errors(web, monkeypatch, status):
     module, client, _ = web
     if status == 200:
-        monkeypatch.setattr(module, "answer_question", lambda _: ai_service.AnswerResult("synthetic answer", True))
+        monkeypatch.setattr(module, "answer_question", lambda _, **kwargs: ai_service.AnswerResult("synthetic answer", True))
     response = client.post("/ask", data={"question": "" if status == 400 else "Frogger?"})
     assert response.status_code == status
     assert set(response.json) == {"question", "answer"}
@@ -339,7 +339,7 @@ def test_console_prints_result_message(monkeypatch, capsys):
     import main
     questions = iter(["Frogger?", "exit"])
     monkeypatch.setattr("builtins.input", lambda _: next(questions))
-    monkeypatch.setattr(main, "answer_question", lambda _: ai_service.AnswerResult("synthetic error", False, 503))
+    monkeypatch.setattr(main, "answer_question", lambda _, **kwargs: ai_service.AnswerResult("synthetic error", False, 503))
     main.run_console_interface()
     assert "synthetic error" in capsys.readouterr().out
 
