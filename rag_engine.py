@@ -70,6 +70,14 @@ class EmbeddingModelConfigurationError(RuntimeError):
     """A snapshot lacks the full SentenceTransformers pipeline."""
 
 
+class EmbeddingInferenceError(RuntimeError):
+    """A local embedding operation failed before any API request."""
+
+
+class IndexSearchError(RuntimeError):
+    """FAISS retrieval failed before any API request."""
+
+
 def embedding_snapshot(cache_folder=None, offline=True):
     from huggingface_hub import snapshot_download
     try:
@@ -158,9 +166,15 @@ def generate_answer(question, documents, index, model=None, history=None):
     error = question_error(question)
     if error:
         raise ValueError(error)
-    embedding = (model or get_embedding_model()).encode(
-        [question], convert_to_numpy=True).astype("float32")
-    _, indices = index.search(embedding, k=min(2, len(documents)))
+    try:
+        embedding = (model or get_embedding_model()).encode(
+            [question], convert_to_numpy=True).astype("float32")
+    except Exception as error:
+        raise EmbeddingInferenceError("Local embedding failed") from error
+    try:
+        _, indices = index.search(embedding, k=min(2, len(documents)))
+    except Exception as error:
+        raise IndexSearchError("Local retrieval failed") from error
     parts = []
     remaining = MAX_RAG_BYTES
     for i in indices[0]:

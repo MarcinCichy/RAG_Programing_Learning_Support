@@ -49,11 +49,40 @@ Loader wymaga dokładnie przypiętego snapshotu i kompletnych plików SentenceTr
 
 Podczas dodatkowej próby na Windowsie wykryto konflikt OpenMP (`OMP Error #15`), gdy FAISS wykonał pierwsze wyszukiwanie przed inicjalizacją PyTorcha. Serwis inicjalizuje teraz istniejący singleton modelu przed pierwszym odczytem i testowym wyszukiwaniem indeksu. Nadal następuje to dopiero przy żądaniu AI. Nie ustawiono niebezpiecznego obejścia `KMP_DUPLICATE_LIB_OK`. Pełna lokalna ścieżka `ai_service.answer_question` przeszła z rzeczywistym modelem, nowym FAISS i mockowaną odpowiedzią SDK, z zablokowaną siecią i bez ostrzeżenia o fallbacku. Samodzielne `check_index.py` także przechodzi: 84 dokumenty, 384 wymiary, odczyt i wyszukiwanie OK.
 
-Diagnostyka serwisu zapisuje wyłącznie typ wyjątku i kod HTTP, jeśli wyjątek udostępnia liczbowy `status_code` z zakresu 100–599. Nie zapisuje treści wyjątku, tracebacku, pytań, odpowiedzi ani danych żądania. Przykład: `AI generation failed: exception_type=RateLimitError api_http_status=429`. Komunikaty dla użytkownika i zasada niezapisywania nieudanych wymian pozostają bez zmian.
+Diagnostyka serwisu zapisuje wyłącznie typ wyjątku, liczbowy kod HTTP z zakresu 100–599 oraz rozpoznany kod błędu z zamkniętej listy. Nie zapisuje treści wyjątku, tracebacku, pytań, odpowiedzi, nagłówków ani danych żądania. Przykład: `AI generation failed: exception_type=RateLimitError api_http_status=429 error_code=insufficient_quota`. Zasada niezapisywania nieudanych wymian pozostaje bez zmian.
 
 Do późniejszego przeniesienia na Pi: `rag_engine.py`, `ai_service.py`, `index_store.py` (w przyszłym obrazie aplikacji), cały nowy katalog generacji z czterema plikami oraz `data/index/CURRENT`. W cache Pi musi być kompletny snapshot `1110a243...` z konfiguracją i wagami; jeśli jest kompletny, ponowne kopiowanie modelu nie jest potrzebne. Nie wystarczy skopiować samych wag. Zachowaj poprzednią generację i aktualizuj kod, model i aktywny indeks jako zgodny zestaw, z ponownym startem aplikacji. Dane i cache nadal pozostają poza obrazem. Narzędzie przebudowy i testy są potrzebne na komputerze przygotowującym dane, nie w serwerowym obrazie Pi.
 
 Nie wdrażano tej poprawki na Pi ani nie wykonywano rzeczywistych zapytań API. Testy regresyjne w `.venv` obejmują brak przypiętego snapshotu, brak konfiguracji, niezgodną rewizję/nazwę indeksu, porównanie również ostatniej współrzędnej dokumentu 84, bezpieczną publikację, nienaruszenie starej generacji i logi bez sekretów. Pliki `data/` i `model-cache/` są celowo ignorowane przez Git: nową generację trzeba przenieść osobno od kodu.
+
+## Diagnostyka błędów generowania — 2026-12-16
+
+Serwis rozpoznaje typy wyjątków z używanego SDK OpenAI 1.68.2, status HTTP oraz pola `code`/`type` wyjątku. Obsługuje także płaskie `body.code`/`body.type` i zagnieżdżone `body.error.code`/`body.error.type`. Szczegółowy rozpoznany kod ma pierwszeństwo przed ogólnym typem błędu. Surowa treść `message`, nagłówki, adresy żądania i identyfikatory konta nie są używane do budowania komunikatu ani logowane.
+
+| Rozpoznana przyczyna | Komunikat i działanie dla użytkownika |
+| --- | --- |
+| `credit_balance_exhausted` | Brak środków API; opiekun powinien doładować saldo. |
+| `insufficient_quota` | Brak dostępnej kwoty API; opiekun powinien sprawdzić saldo i limity rozliczeniowe. |
+| `organization_spend_limit_exceeded` | Osiągnięty limit wydatków organizacji; sprawdzenie tego limitu lub odczekanie na odnowienie. |
+| `project_spend_limit_exceeded` | Osiągnięty limit wydatków projektu; sprawdzenie właściwego projektu. |
+| `api_key_spend_limit_exceeded` | Osiągnięty limit wydatków klucza; sprawdzenie ustawień tego klucza. |
+| `organization_usage_limit_exceeded` | Wyczerpany przyznany limit organizacji; sprawdzenie możliwości zwiększenia. |
+| `rate_limit_exceeded`, `slow_down`, typ `requests`/`tokens` przy 429 | Chwilowy limit zapytań lub tokenów; odczekanie i ewentualne skrócenie pytania. |
+| 429 bez rozpoznanych szczegółów | Nierozpoznany limit API; sprawdzenie salda i limitów bez zakładania konkretnej przyczyny. |
+| SDK `AuthenticationError` lub HTTP 401 | Nieprawidłowy/wygasły klucz; sprawdzenie konfiguracji przez opiekuna. |
+| SDK `PermissionDeniedError` lub HTTP 403 | Brak uprawnień; sprawdzenie dostępu klucza, projektu i modelu. |
+| SDK `APITimeoutError` / `APIConnectionError` | Przekroczony czas lub błąd połączenia; sprawdzenie internetu i późniejsza próba. |
+| SDK `InternalServerError` lub HTTP 5xx | Chwilowa niedostępność OpenAI; późniejsza próba i sprawdzenie statusu usługi. |
+| Błąd lokalnego modelu | Sprawdzenie kompletnego cache przypiętej rewizji i konfiguracji embeddingów. |
+| Błąd manifestu, wczytania indeksu lub wyszukiwania FAISS | Sprawdzenie indeksu poleceniem `check_index.py` i zgodności z modelem. |
+
+Sam status 429 nie dowodzi braku środków. Również szeroki typ `insufficient_quota` nie rozstrzyga między saldem a limitem rozliczeniowym. Dlatego kod limitu projektu/organizacji/klucza jest obsługiwany przed tym ogólnym typem. Nieznany kod nie jest wypisywany w logu: pole `error_code` otrzymuje `None`, chyba że dostępny jest rozpoznany typ błędu. Klasyfikacja i wskazówki rozliczeniowe opierają się na [dokumentacji błędów 429](https://help.openai.com/en/articles/5955604-troubleshooting-api-rate-limits-and-429-errors) i [limitów wydatków](https://help.openai.com/en/articles/6614457-troubleshooting-api-usage-and-spend-limits).
+
+Frontend otrzymuje nadal dokładnie pola `question` i `answer`. Pytanie jest odsyłane zgodnie z dotychczasowym kontraktem; komunikat techniczny w `answer` pochodzi ze stałych aplikacji. Błędy generowania zwracają HTTP **503** niezależnie od statusu upstream; rzeczywisty status API pozostaje w bezpiecznym logu. Istniejący frontend wyświetla ten JSON. Nieudana wymiana nie zmienia pliku historii ani stanu rozmów w pamięci. Zabezpieczenia XSS i pamięć konwersacyjna pozostają bez zmian.
+
+Automatyczne ponowienia są wyłączone: `max_retries=0`, jedna próba wywołania SDK na pytanie. Dotyczy to również błędów tymczasowych. Błędy rozliczeniowe wymagają najpierw sprawdzenia środków lub limitów; aplikacja nie ponawia ich automatycznie. Lokalna diagnostyka nie odczytuje salda konta API ani nie potwierdza samodzielnie jego wartości.
+
+Walidacja poprawki: **158 PASS** w `.venv`, offline, z zablokowaną siecią i obiektami wyjątków rzeczywistego SDK oraz mockowanymi wywołaniami. Testy sprawdzają każdy powyższy rodzaj błędu, pierwszeństwo szczegółowych kodów, oba układy `body`, odrzucanie nieznanych danych w logach, brak zmian historii i brak ponowień. Kontrola składni i `git diff --check` przeszły. Nie wykonano prawdziwego zapytania OpenAI ani wdrożenia na Pi.
 
 ## Etap 2 — kontekst bieżącej rozmowy
 

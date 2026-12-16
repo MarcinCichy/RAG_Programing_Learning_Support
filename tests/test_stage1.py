@@ -110,7 +110,7 @@ def test_missing_index_and_invalid_runtime_are_friendly(web, monkeypatch):
     response = client.post("/ask", data={"question": "Frogger?"})
     answer = response.json["answer"]
     assert response.status_code == 503
-    assert "chwilowo niedostępne" in answer and "private exception" not in answer
+    assert "indeksu FAISS" in answer and "private exception" not in answer
     assert path.read_bytes() == before and module.conversations == memory
 
 
@@ -184,7 +184,8 @@ def test_mocked_api_failure_preserves_previous_history(web, monkeypatch, error):
     monkeypatch.setattr(module, "save_conversations", save)
     response = client.post("/ask", data={"question": "Frogger?"})
     assert response.status_code == 503
-    assert "chwilowo niedostępne" in response.json["answer"]
+    expected = "czas oczekiwania" if isinstance(error, TimeoutError) else "Nie udało się wygenerować"
+    assert expected in response.json["answer"]
     assert "private error" not in response.json["answer"]
     assert path.read_bytes() == before
     assert module.conversations == memory
