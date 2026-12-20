@@ -1,9 +1,10 @@
 import json
 from flask import Flask, render_template, request, jsonify
 import os
+import re
 from pathlib import Path
 from ai_service import answer_question, availability
-from rag_engine import bounded_history, question_error
+from rag_engine import bounded_history, question_error, openai_model
 
 app = Flask(__name__)
 
@@ -31,10 +32,17 @@ current_conversation_id = None
 def home():
     """Strona główna."""
     # Przekazujemy do szablonu listę konwersacji oraz aktualnie wybraną konwersację
-    return render_template("index.html",
-                           conversations=list(conversations.keys()),
-                           current_conversation=current_conversation_id,
-                           ai_unavailable=availability())
+    unavailable = availability()
+    model = openai_model()
+    safe_model = model if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", model) and not model.startswith("sk-") else None
+    return render_template("index.html", ui_state={
+        "conversations": list(conversations.keys()),
+        "currentConversation": current_conversation_id,
+        "ai": {"state": "unavailable" if unavailable else "available",
+               "label": "Niedostępny" if unavailable else "Skonfigurowany",
+               "description": unavailable or "Konfiguracja jest obecna. Działanie AI zostanie sprawdzone przy pytaniu."},
+        "model": safe_model, "preview": False,
+    })
 
 @app.route("/new_conversation", methods=["POST"])
 def new_conversation():

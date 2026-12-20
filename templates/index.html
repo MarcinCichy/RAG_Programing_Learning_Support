@@ -3,206 +3,89 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RAG - Nauka Programowania</title>
-    <link rel="stylesheet" href="/static/styles.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/styles/default.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/highlight.min.js"></script>
+    <meta name="color-scheme" content="dark">
+    <title>Frogger Lab — Twój asystent Pythona</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <script id="ui-state" type="application/json">{{ ui_state|tojson }}</script>
+    <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
 <body>
-    <!-- Globalne zmienne przekazywane z serwera -->
-    <script>
-        // Lista konwersacji oraz ID aktualnie wybranej konwersacji
-        let conversationList = {{ conversations|tojson }};
-        let currentConversation = {{ current_conversation|tojson }};
-    </script>
-
-    <div class="container">
-        <div class="sidebar">
-            <h2>Twoje konwersacje</h2>
-            <ul id="conversation-list"></ul>
-            <button id="new-conversation" class="green-button">Nowa konwersacja</button>
-        </div>
-        <div class="chat">
-            <h1>RAG - Nauka Programowania</h1>
-            {% if ai_unavailable %}<p role="status">{{ ai_unavailable }}</p>{% endif %}
-            <div id="chat">
-                <div id="messages"></div>
+    <a class="skip-link" href="#question">Przejdź do pytania</a>
+    <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <symbol id="frog" viewBox="0 0 32 32"><path fill="currentColor" d="M5 6h7v4h8V6h7v8h3v11H2V14h3z"/><path fill="#13261d" d="M8 9h3v4H8zm13 0h3v4h-3zM11 20h10v3H11z"/></symbol>
+        <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="chat" viewBox="0 0 24 24"><path d="M5 5h14v11H9l-4 3zM9 9h6M9 12h4"/></symbol>
+        <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+        <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></symbol>
+        <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></symbol>
+        <symbol id="send" viewBox="0 0 24 24"><path d="m4 4 17 8-17 8 3-8zM7 12h14"/></symbol>
+    </svg>
+    <div id="preview-banner" class="preview-banner" hidden>PODGLĄD DEWELOPERSKI · Wiadomości demonstracyjne · Bez połączenia z API</div>
+    <div class="app-shell">
+        <button id="sidebar-backdrop" class="sidebar-backdrop" aria-label="Zamknij panel rozmów" hidden></button>
+        <aside id="sidebar" class="sidebar" aria-label="Historia rozmów">
+            <a class="brand" href="/" aria-label="Frogger Lab — strona główna"><span class="brand-mark"><svg><use href="#frog"/></svg></span><span>Frogger<span class="brand-light">Lab</span><small>ASYSTENT PYTHONA</small></span></a>
+            <button id="new-conversation" class="new-conversation"><svg class="icon"><use href="#plus"/></svg>Nowa rozmowa<span class="keycap">＋</span></button>
+            <div class="nav-section-label">TWOJE ROZMOWY <span id="conversation-count">0</span></div>
+            <nav class="conversation-nav" aria-label="Wybierz rozmowę"><ul id="conversation-list"></ul><p id="no-conversations" class="muted sidebar-empty">Tutaj pojawią się Twoje rozmowy.</p></nav>
+            <div class="sidebar-bottom">
+                <div class="learning-note"><span class="book-symbol" aria-hidden="true">{ }</span><div>Twój projekt<small>Frogger · Code the Classics</small></div></div>
+                <button id="exit-button" class="quiet-button exit-button">Zakończ sesję<span aria-hidden="true">⏻</span></button>
+                <div class="learner"><span class="learner-avatar">P</span><div>Odkrywca Pythona<small>Każdy krok ma znaczenie.</small></div><span class="learner-decoration" aria-hidden="true">✦</span></div>
             </div>
-            <div class="input-area">
-                <form id="question-form">
-                    <input type="text" id="question" placeholder="Zadaj pytanie..." required>
-                    <button type="submit" class="green-button">Wyślij</button>
-                </form>
-                <div class="buttons">
-                    <button id="reset-button" class="yellow-button">Resetuj rozmowę</button>
-                    <button id="exit-button" class="red-button">Zakończ</button>
-                </div>
+        </aside>
+        <main class="workspace">
+            <header class="topbar">
+                <button id="menu-button" class="icon-button mobile-menu" aria-label="Otwórz panel rozmów" aria-controls="sidebar" aria-expanded="false"><svg class="icon"><use href="#menu"/></svg></button>
+                <div class="breadcrumb"><span>Pracownia</span><span class="breadcrumb-divider">/</span><strong>Python i Frogger</strong></div>
+                <div class="topbar-actions"><span class="local-label">Twoja przestrzeń do nauki</span><button id="info-button" class="icon-button" aria-label="Status AI i informacje" aria-controls="info-panel" aria-expanded="false"><svg class="icon"><use href="#info"/></svg></button></div>
+            </header>
+            <div class="workspace-body">
+                <section class="chat-column" aria-label="Rozmowa z asystentem">
+                    <div class="conversation-heading"><div><span class="eyebrow">UCZ SIĘ PRZEZ TWORZENIE</span><h1 id="conversation-title">Zbudujmy coś razem.</h1></div><button id="reset-button" class="quiet-button" title="Wyczyść wybraną rozmowę"><svg class="icon"><use href="#reset"/></svg><span>Wyczyść</span></button></div>
+                    <div id="chat" class="chat-scroll" tabindex="0" aria-label="Wiadomości rozmowy">
+                        <section id="welcome" class="welcome" aria-label="Zacznij naukę">
+                            <div class="welcome-art" aria-hidden="true"><div class="art-grid"></div><span class="floating-code code-left">x += 1</span><span class="frog-orbit"><svg><use href="#frog"/></svg></span><span class="floating-code code-right">print("Cześć!")</span><span class="art-spark">✦</span></div>
+                            <span class="welcome-kicker">POMYSŁ. KILKA LINII KODU. TWOJA GRA.</span>
+                            <h2>Małe kroki.<br><span>Wielkie możliwości.</span></h2>
+                            <p>Poznaj Pythona i stwórz własną grę Frogger.<br>Pytaj śmiało — przejdziemy przez to krok po kroku.</p>
+                            <div class="suggestions" aria-label="Przykładowe pytania">
+                                <button class="suggestion" data-question="Od czego zacząć naukę Pythona, żeby stworzyć grę Frogger?"><span class="suggestion-icon" aria-hidden="true">&lt;/&gt;</span><strong>Zacznij od podstaw</strong><span>Co warto wiedzieć o Pythonie?</span><small>PYTHON</small></button>
+                                <button class="suggestion" data-question="Jak poruszać żabą za pomocą klawiatury w grze Frogger?"><span class="suggestion-icon" aria-hidden="true">⌘</span><strong>Ożyw swoją żabę</strong><span>Dodaj sterowanie klawiaturą.</span><small>FROGGER</small></button>
+                                <button class="suggestion" data-question="Jak dodać przeszkody i wykrywać kolizje w grze Frogger?"><span class="suggestion-icon" aria-hidden="true">▥</span><strong>Podejmij wyzwanie</strong><span>Przeszkody, ruch i kolizje.</span><small>TWORZENIE GRY</small></button>
+                            </div>
+                            <div class="welcome-footnote"><span aria-hidden="true">✧</span> Nie musisz znać odpowiedzi. Wystarczy ciekawość.</div>
+                        </section>
+                        <div id="messages" role="log" aria-live="polite" aria-relevant="additions" aria-label="Treść rozmowy"></div>
+                        <div id="thinking" class="thinking" role="status" hidden><span class="thinking-dot"></span>Przygotowuję odpowiedź…</div>
+                    </div>
+                    <div class="composer-area">
+                        <div id="notice" class="notice" role="status" hidden></div>
+                        <form id="question-form" class="composer">
+                            <label class="sr-only" for="question">Twoje pytanie o Pythona lub Froggera</label>
+                            <textarea id="question" rows="1" placeholder="Co chcesz dziś odkryć?" required></textarea>
+                            <div class="composer-bottom"><span><span class="composer-indicator"></span>Uczymy się krok po kroku</span><button id="send-button" type="submit" aria-label="Wyślij pytanie"><svg class="icon"><use href="#send"/></svg></button></div>
+                        </form>
+                        <div class="composer-help"><span>Enter — wyślij <span class="help-divider">·</span> Shift + Enter — nowa linia</span><span>AI może się mylić. Sprawdzaj kod.</span></div>
+                    </div>
+                </section>
+                <aside id="info-panel" class="info-panel" aria-label="Status asystenta i koszty">
+                    <div class="info-heading"><span>TWÓJ ASYSTENT</span><span class="info-star" aria-hidden="true">✦</span></div>
+                    <div class="assistant-identity"><span class="assistant-icon"><svg><use href="#frog"/></svg></span><div>Frogger AI<small>Partner w nauce kodowania</small></div></div>
+                    <div id="ai-status" class="status-pill" data-state="unavailable"><span></span><strong id="ai-status-label">Sprawdzanie konfiguracji</strong></div>
+                    <p id="ai-status-description" class="status-description" role="status"></p>
+                    <div class="info-divider"></div>
+                    <dl class="info-details"><dt>MODEL AI</dt><dd id="model-name">Nie udostępniono</dd><dt>BAZA WIEDZY</dt><dd>Code the Classics<small id="index-status">Odczyt FAISS nie został jeszcze sprawdzony.</small></dd><dt>JĘZYK ODPOWIEDZI</dt><dd>Polski</dd></dl>
+                    <div class="info-divider"></div>
+                    <div class="cost-heading">Zużycie API <span class="secondary-badge">Brak pomiaru</span></div>
+                    <div class="cost-metrics"><div><span>Tokeny</span><strong>—</strong></div><div><span>Koszt</span><strong>—</strong></div></div>
+                    <p class="cost-description">Aplikacja nie otrzymuje danych o tokenach, kosztach ani saldzie konta.</p>
+                    <a class="billing-link" href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer">Rozliczenia OpenAI <span aria-hidden="true">↗</span></a>
+                    <div class="learning-tip"><span aria-hidden="true">✧</span><strong>Dobry kod zaczyna się<br>od dobrego pytania.</strong><p>Opisz, co chcesz osiągnąć.<br>Małe kroki prowadzą daleko.</p></div>
+                </aside>
             </div>
-        </div>
+        </main>
     </div>
-
-    <script>
-        const conversationListElement = document.getElementById("conversation-list");
-        const messagesDiv = document.getElementById("messages");
-        const newConversationButton = document.getElementById("new-conversation");
-        const form = document.getElementById("question-form");
-
-        // Message contents are untrusted: create text nodes, never parse them as HTML.
-        function appendTextWithBreaks(parent, text) {
-            String(text ?? "").split("\n").forEach((line, index) => {
-                if (index > 0) parent.appendChild(document.createElement("br"));
-                parent.appendChild(document.createTextNode(line));
-            });
-        }
-
-        function appendUserMessage(text) {
-            const message = document.createElement("div");
-            message.className = "user-message";
-            appendTextWithBreaks(message, `Ty: ${text}`);
-            messagesDiv.appendChild(message);
-        }
-
-        function appendBotMessage(text) {
-            const message = document.createElement("div");
-            message.className = "bot-message";
-            String(text ?? "").split(/```/).forEach((block, index) => {
-                if (index % 2 === 0) {
-                    appendTextWithBreaks(message, block);
-                } else {
-                    const pre = document.createElement("pre");
-                    const code = document.createElement("code");
-                    code.className = "language-python";
-                    code.textContent = block.replace(/^python\r?\n/, "");
-                    pre.appendChild(code);
-                    message.appendChild(pre);
-                    if (window.hljs) window.hljs.highlightElement(code);
-                }
-            });
-            messagesDiv.appendChild(message);
-        }
-
-        // Funkcja renderująca listę konwersacji – podświetlamy aktywną
-        function renderConversations(conversations) {
-            conversationListElement.replaceChildren();
-            conversations.forEach(id => {
-                const li = document.createElement("li");
-                // Jeśli dana konwersacja jest aktualnie wybrana, dodajemy klasę "active"
-                li.className = "conversation-item" + (id === currentConversation ? " active" : "");
-
-                const name = document.createElement("span");
-                name.textContent = `Konwersacja ${id}`;
-                name.className = "conversation-name";
-                name.addEventListener("click", () => loadConversation(id));
-
-                const deleteButton = document.createElement("button");
-                deleteButton.textContent = "Usuń";
-                deleteButton.className = "delete-button";
-                deleteButton.addEventListener("click", (e) => {
-                    e.stopPropagation(); // zapobiegamy wywołaniu loadConversation
-                    deleteConversation(id);
-                });
-
-                li.appendChild(name);
-                li.appendChild(deleteButton);
-                conversationListElement.appendChild(li);
-            });
-        }
-
-        // Ładowanie wybranej konwersacji
-        async function loadConversation(id) {
-            const response = await fetch("/load_conversation", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ conversation_id: id })
-            });
-            const data = await response.json();
-            currentConversation = id; // ustawiamy aktywną konwersację
-            renderConversations(conversationList);
-            messagesDiv.replaceChildren();
-            data.messages.forEach(message => {
-                appendUserMessage(message.user);
-                appendBotMessage(message.bot);
-            });
-        }
-
-        // Usuwanie konwersacji
-        async function deleteConversation(id) {
-            const response = await fetch("/delete_conversation", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ conversation_id: id })
-            });
-            const data = await response.json();
-            // Aktualizujemy globalną listę konwersacji
-            conversationList = data.conversations;
-            // Jeśli usunięta konwersacja była aktywna – czyścimy zmienną
-            if (id === currentConversation) {
-                currentConversation = null;
-                messagesDiv.replaceChildren();
-            }
-            renderConversations(conversationList);
-        }
-
-        // Tworzenie nowej konwersacji
-        async function createNewConversation() {
-            const response = await fetch("/new_conversation", { method: "POST" });
-            const data = await response.json();
-            // Aktualizujemy globalną listę i ustawiamy nową konwersację jako aktywną
-            conversationList = data.conversations;
-            currentConversation = data.conversation_id;
-            renderConversations(conversationList);
-            messagesDiv.replaceChildren();
-        }
-
-        // Obsługa wysyłania pytania
-        form.addEventListener("submit", async (e) => {
-            e.preventDefault();
-            const question = document.getElementById("question").value;
-
-            appendUserMessage(question);
-
-            const response = await fetch("/ask", {
-                method: "POST",
-                headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                body: `question=${encodeURIComponent(question)}`
-            });
-
-            const data = await response.json();
-            appendBotMessage(data.answer);
-            document.getElementById("question").value = "";
-        });
-
-        newConversationButton.addEventListener("click", createNewConversation);
-
-        document.getElementById("reset-button").addEventListener("click", async () => {
-            await fetch("/reset", { method: "POST" });
-            messagesDiv.replaceChildren();
-        });
-
-        document.getElementById("exit-button").addEventListener("click", async () => {
-            const response = await fetch("/exit", { method: "POST" });
-            const data = await response.json();
-
-            const botMessage = document.createElement("div");
-            botMessage.className = "bot-message";
-            const title = document.createElement("strong");
-            title.textContent = data.message;
-            botMessage.appendChild(title);
-            appendTextWithBreaks(botMessage,
-                `\nLiczba konwersacji: ${data.conversation_count}\n` +
-                `Liczba zadanych pytań: ${data.questions_asked}\n` +
-                `Saldo OpenAI: ${data.openai_balance}`);
-            messagesDiv.appendChild(botMessage);
-
-            // Opcjonalnie: wyłącz interakcje
-            form.remove();
-            document.querySelector(".buttons").remove();
-        });
-
-        // Przy starcie strony od razu renderujemy listę konwersacji
-        window.onload = () => {
-            renderConversations(conversationList);
-        };
-    </script>
 </body>
 </html>
