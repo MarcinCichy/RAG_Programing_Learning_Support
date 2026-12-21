@@ -11,6 +11,44 @@ const form = document.getElementById("question-form");
 const newConversationButton = document.getElementById("new-conversation");
 const conversationListElement = document.getElementById("conversation-list");
 
+function renderUsage(data) {
+    if (!data || !document.getElementById("usage-status")) return;
+    const money = value => value == null ? "brak wyceny" : `~${Number(value).toFixed(6)} USD`;
+    const tokens = value => value ? `${value.input} wej. / ${value.output} wyj. / ${value.total} razem` : "brak danych usage";
+    const demo = boot.preview ? "DEMO · " : "";
+    document.getElementById("usage-status").textContent = demo + (data.storage_ok ? "Lokalnie" : "Błąd zapisu/odczytu");
+    document.getElementById("usage-last").textContent = data.last
+        ? `Ostatnie (${data.last.at}): ${tokens(data.last.tokens)}; ${money(data.last.cost_usd)}${data.last.failed ? "; błąd API" : ""}`
+        : "Ostatnie zapytanie: brak danych od startu procesu.";
+    for (const [period, label] of [["day", "Dziś"], ["month", "Miesiąc"]]) {
+        const row = data[period];
+        const measuredTokens = row.requests > row.unknown_usage ? tokens(row) : "brak danych usage";
+        const measuredCost = row.requests > row.unpriced ? money(row.cost_usd) : "brak wyceny";
+        document.getElementById(`usage-${period}`).textContent = `${demo}${label} (UTC): ${row.requests} prób; ${measuredTokens}; znana suma ${measuredCost}${row.unpriced ? " (niepełna)" : ""}; bez usage: ${row.unknown_usage}; bez wyceny: ${row.unpriced}.`;
+    }
+    const limits = data.last?.limits || {};
+    document.getElementById("usage-limits").textContent = "Limity z ostatniej odpowiedzi API: " +
+        [ ["requests", "zapytania"], ["tokens", "tokeny"] ].map(([key, label]) =>
+            `${label}: pozostało ${limits[`remaining_${key}`] ?? "—"} / ${limits[`limit_${key}`] ?? "—"}, reset ${limits[`reset_${key}`] ?? "—"}`).join("; ");
+    const warning = document.getElementById("usage-warning");
+    warning.hidden = !data.warning && data.storage_ok && data.warning_usd == null;
+    warning.textContent = (!data.storage_ok ? "Pomiar nie jest trwale zapisywany lub plik jest nieczytelny. Sumy mogą być niepełne. " : "") +
+        (data.warning ? `Osiągnięto lokalny próg miesięczny ${money(data.warning_usd)}.` : data.warning_usd != null ? `Próg miesięczny: ${money(data.warning_usd)}.` : "");
+}
+
+async function refreshUsage() {
+    if (boot.preview) { renderUsage(boot.usage); return; }
+    try {
+        const { response, data } = await requestJSON("/api/usage");
+        if (!response.ok) throw new Error();
+        renderUsage(data);
+    } catch (_) {
+        const status = document.getElementById("usage-status");
+        if (status) status.textContent = "Brak aktualnych danych";
+    }
+}
+document.getElementById("usage-refresh")?.addEventListener("click", refreshUsage);
+
 function showNotice(message = "") {
     const notice = document.getElementById("notice");
     notice.textContent = message;
@@ -291,7 +329,7 @@ form.addEventListener("submit", async event => {
         if (userMessage) userMessage.label.textContent = "Brak potwierdzenia zapisu";
         appendBotMessage(message, true);
         setAIStatus("problem", "Problem z połączeniem", message);
-    } finally { setBusy(false); questionInput.style.height = "auto"; questionInput.focus(); scrollToLatest(); }
+    } finally { if (boot.usage) await refreshUsage(); setBusy(false); questionInput.style.height = "auto"; questionInput.focus(); scrollToLatest(); }
 });
 
 newConversationButton.addEventListener("click", createNewConversation);
@@ -347,6 +385,7 @@ document.addEventListener("keydown", event => {
 });
 
 async function initialize() {
+    renderUsage(boot.usage);
     const ai = boot.ai || {};
     setAIStatus(ai.state || "unavailable", ai.label || "Nieznany status", ai.description || "Brak informacji o konfiguracji AI.");
     document.getElementById("model-name").textContent = boot.model || "Nie udostępniono";

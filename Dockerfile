@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY app.py ai_service.py rag_engine.py index_store.py check_index.py ./
+COPY app.py ai_service.py rag_engine.py api_usage.py index_store.py check_index.py ./
 COPY templates ./templates
 COPY static ./static
 EXPOSE 5010

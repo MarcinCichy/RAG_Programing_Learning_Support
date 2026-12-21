@@ -4,6 +4,7 @@
 !app.py
 !ai_service.py
 !rag_engine.py
+!api_usage.py
 !index_store.py
 !check_index.py
 !templates/

@@ -8,6 +8,7 @@ services:
     environment:
       RAG_INDEX_DIR: /data/index
       RAG_CONVERSATIONS_FILE: /data/conversations.json
+      RAG_API_USAGE_FILE: /data/api_usage.json
       RAG_MODEL_CACHE: /models
       RAG_OFFLINE: "1"
     volumes:

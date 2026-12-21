@@ -5,8 +5,16 @@ import re
 from pathlib import Path
 from ai_service import answer_question, availability
 from rag_engine import bounded_history, question_error, openai_model
+from api_usage import snapshot as usage_snapshot
 
 app = Flask(__name__)
+
+
+@app.get("/api/usage")
+def api_usage_status():
+    response = jsonify(usage_snapshot())
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 CONVERSATIONS_FILE = os.getenv("RAG_CONVERSATIONS_FILE", "conversations.json")
 
@@ -42,6 +50,7 @@ def home():
                "label": "Niedostępny" if unavailable else "Skonfigurowany",
                "description": unavailable or "Konfiguracja jest obecna. Działanie AI zostanie sprawdzone przy pytaniu."},
         "model": safe_model, "preview": False,
+        "usage": usage_snapshot(),
     })
 
 @app.route("/new_conversation", methods=["POST"])

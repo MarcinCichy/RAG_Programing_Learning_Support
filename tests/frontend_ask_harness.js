@@ -51,11 +51,12 @@ async function main() {
     const ids = ['ui-state','conversation-list','messages','new-conversation','question-form','question','reset-button',
         'exit-button','send-button','welcome','notice','chat','thinking','conversation-title','conversation-count','no-conversations',
         'ai-status','ai-status-label','ai-status-description','index-status','model-name','preview-banner','sidebar','sidebar-backdrop',
-        'menu-button','info-button','info-panel'];
+        'menu-button','info-button','info-panel','usage-status','usage-last','usage-day','usage-month','usage-limits','usage-warning','usage-refresh'];
     const elements = Object.fromEntries(ids.map(id => [id, new Element('div')]));
     const conversationId = '<img src=x onerror="globalThis.xss=1">';
     const boot = {conversations:[conversationId], currentConversation:null,
         ai:{state:'unavailable',label:'Niedostępny',description:'Brak klucza API'}, model:'gpt-4o-mini',preview:false};
+    if(input.usage && input.scenario !== 'usage') boot.usage = input.usage;
     elements['ui-state'].textContent = JSON.stringify(boot);
     const question = input.question ?? 'Frogger?';
     elements.question.value = question;
@@ -79,6 +80,7 @@ async function main() {
             if(input.networkError) throw Error('SECRET network details');
             if(input.scenario === 'busy' && url === '/ask') await new Promise(resolve => { release = resolve; });
             let body = input.body;
+            if(url === '/api/usage') body = input.usage;
             if(url === '/load_conversation' && input.scenario !== 'history') body = {messages:[]};
             if(url === '/new_conversation') body = {conversation_id:'2',conversations:[conversationId,'2']};
             if(url === '/delete_conversation') body = {status:'deleted',conversations:['2']};
@@ -98,7 +100,24 @@ async function main() {
     assert.equal(elements['ai-status-label'].textContent,'Niedostępny');
     assert.equal(elements['index-status'].textContent,''); // Server template supplies the initial unknown status.
     assert(displayText(elements['conversation-list']).includes('Konwersacja ' + conversationId));
-    if(input.scenario === 'suggestion') {
+    if(input.scenario === 'usage-missing') {
+        context.renderUsage(input.usage);
+        for(const period of ['day','month']) {
+            assert(elements[`usage-${period}`].textContent.includes('brak danych usage'));
+            assert(elements[`usage-${period}`].textContent.includes('brak wyceny'));
+            assert(!elements[`usage-${period}`].textContent.includes('0 razem'));
+            assert(!elements[`usage-${period}`].textContent.includes('0.000000 USD'));
+        }
+        assert(elements['usage-limits'].textContent.includes('—'));
+    } else if(input.scenario === 'usage') {
+        context.renderUsage(input.usage);
+        assert(elements['usage-last'].textContent.includes('120 razem'));
+        assert(elements['usage-day'].textContent.includes('niepełna'));
+        assert.equal(elements['usage-warning'].hidden,false);
+        assert(elements['usage-limits'].textContent.includes('50'));
+        await elements['usage-refresh'].events.click();
+        assert.equal(requests[0].url,'/api/usage');
+    } else if(input.scenario === 'suggestion') {
         await suggestions[0].events.click();
         assert.equal(elements.question.value,suggestions[0].dataset.question); assert.equal(requests.length,0);
     } else if(input.scenario === 'mobile') {
@@ -152,6 +171,10 @@ async function main() {
             assert.equal(requests.length,1); release();
         }
         await pending;
+        if(boot.usage) {
+            assert.equal(requests.pop().url,'/api/usage');
+            assert(elements['usage-last'].textContent.includes('120 razem'));
+        }
         if(input.scenario === 'first-send') assert.equal(requests.shift().url,'/new_conversation');
         assert.equal(requests.length,1); assert.equal(requests[0].url,'/ask');
         assert.equal(new URLSearchParams(requests[0].options.body).get('question'),question);

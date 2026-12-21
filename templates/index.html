@@ -78,9 +78,16 @@
                     <div class="info-divider"></div>
                     <dl class="info-details"><dt>MODEL AI</dt><dd id="model-name">Nie udostępniono</dd><dt>BAZA WIEDZY</dt><dd>Code the Classics<small id="index-status">Odczyt FAISS nie został jeszcze sprawdzony.</small></dd><dt>JĘZYK ODPOWIEDZI</dt><dd>Polski</dd></dl>
                     <div class="info-divider"></div>
-                    <div class="cost-heading">Zużycie API <span class="secondary-badge">Brak pomiaru</span></div>
-                    <div class="cost-metrics"><div><span>Tokeny</span><strong>—</strong></div><div><span>Koszt</span><strong>—</strong></div></div>
-                    <p class="cost-description">Aplikacja nie otrzymuje danych o tokenach, kosztach ani saldzie konta.</p>
+                    <section aria-label="Zużycie API">
+                        <div class="cost-heading">Zużycie API <span id="usage-status" class="secondary-badge">Brak pomiaru</span></div>
+                        <p id="usage-last" class="cost-description">Ostatnie zapytanie: brak danych.</p>
+                        <p id="usage-day" class="cost-description"></p>
+                        <p id="usage-month" class="cost-description"></p>
+                        <p id="usage-limits" class="cost-description"></p>
+                        <p id="usage-warning" class="notice" role="status" hidden></p>
+                        <button id="usage-refresh" type="button" class="quiet-button">Odśwież zużycie</button>
+                        <p class="cost-description">Lokalny pomiar · dzień i miesiąc UTC. Koszty szacunkowe USD według skonfigurowanych stawek. Brak danych o saldzie i wydatkach poza tą aplikacją. Próg tylko ostrzega.</p>
+                    </section>
                     <a class="billing-link" href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer">Rozliczenia OpenAI <span aria-hidden="true">↗</span></a>
                     <div class="learning-tip"><span aria-hidden="true">✧</span><strong>Dobry kod zaczyna się<br>od dobrego pytania.</strong><p>Opisz, co chcesz osiągnąć.<br>Małe kroki prowadzą daleko.</p></div>
                 </aside>

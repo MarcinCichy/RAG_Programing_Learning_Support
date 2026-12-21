@@ -73,7 +73,7 @@ Do API trafiają maksymalnie 3 ostatnie wymiany: łącznie 4096 bajtów UTF-8 hi
 - Etykieta „Skonfigurowany” oznacza, że istniejąca funkcja `availability()` nie zgłosiła problemu. Opis zaznacza, że połączenia i modelu jeszcze nie sprawdzono. Nie jest wysyłane dodatkowe zapytanie testowe.
 - „Dostępny” i potwierdzenie wyszukiwania FAISS pojawiają się po udanym `/ask`. Nie ma zmyślonego licznika dokumentów ani deklaracji sprawności indeksu na podstawie samej nazwy pliku.
 - „Problem” opisuje nieudane zapytanie komunikatem backendu lub stałym komunikatem sieciowym. UI nie wypisuje surowej treści odpowiedzi HTML ani wyjątków JavaScript.
-- Tokeny, koszt i saldo nie są raportowane przez obecny kontrakt. UI pokazuje brak pomiaru oraz link do oficjalnych rozliczeń. Nie ma administracyjnego klucza OpenAI ani odpytywania Billing.
+- Tokeny SDK, koszt szacunkowy i dostępne nagłówki limitów pokazuje lokalny panel opisany w uzupełnieniu monitoringu poniżej. Saldo pozostaje niedostępne. Nie ma administracyjnego klucza OpenAI ani odpytywania Billing; kontrakt `/ask` zachowuje dotychczasowe pola.
 - Nazwa modelu pochodzi wyłącznie z `OPENAI_MODEL`, z ograniczeniem do prostej nazwy i odrzuceniem wartości zaczynających się od `sk-`. Klucz nigdy nie trafia do `ui_state`.
 - Wszystkie wiadomości, etykiety rozmów i odpowiedzi serwera są renderowane jako tekst. Bloki kodu to tworzone przez DOM `pre`/`code`, a kolorowanie używa tekstowych `span` o stałych klasach. Nie ma `innerHTML`, `eval`, parsera HTML ani nowego renderera Markdown. Zwykła treść zachowuje podziały wierszy.
 - Dane JSON w HTML przechodzą przez `tojson`, aby tekst `</script>` nie mógł zamknąć elementu skryptu. JS i CSS są lokalne; UI nie pobiera CDN ani zewnętrznych fontów.
@@ -144,3 +144,20 @@ Stage 3A zmienia `app.py`, `templates/index.html`, `static/styles.css` oraz doda
 Po zatwierdzeniu można przygotować nowy obraz z zaakceptowanego kodu i sprawdzić go na osobnym porcie. Zachowaj istniejące trwałe montowania `data` i `model-cache`, klucze poza obrazem oraz możliwość uruchomienia poprzedniego obrazu. `preview_ui.py`, dokumentacja i zrzuty nie są kopiowane do obrazu produkcyjnego. Nie zastępuj rzeczywistej historii danymi podglądu.
 
 W tej pracy nie budowano obrazu, nie uruchamiano komend na Pi i nie zmieniano Compose. Pomiary RAM, zachowanie z klawiaturą ekranową telefonu i końcowy odbiór na Pi pozostają elementami późniejszej walidacji.
+
+## Uzupełnienie Stage 3A: monitoring API (2026-12-21)
+
+`rag_engine.complete` odbiera odpowiedź przez `with_raw_response.create()` SDK OpenAI 1.68.2,
+odczytuje `headers`, parsuje wynik i przekazuje `usage` do `api_usage.record` przed walidacją
+treści. Klient bez raw wrappera nadal może dostarczyć samo `usage`; brak nagłówków jest jawny.
+Wyjątek SDK daje jedną próbę bez znanego zużycia i opcjonalnie dozwolone nagłówki odpowiedzi.
+Nie ma dodatkowych żądań API ani ponowień. Istniejące `max_retries=0` pozostaje bez zmian.
+
+`api_usage.py` używa tylko biblioteki standardowej: `Lock`, `Decimal`, atomowa zamiana JSON.
+Zapisuje agregaty dni UTC oraz ostatni pomiar, bez danych rozmowy i bez pełnych nagłówków.
+`GET /api/usage` i stan początkowy strony korzystają z lokalnego snapshotu. Frontend renderuje
+tekst przez `textContent`, odświeża pomiar po zakończeniu pytania i na żądanie przyciskiem.
+Podgląd `preview_ui.py` nie importuje monitoringu ani silnika i nie odpytuje endpointu zużycia.
+Konfiguracja stawek, progu i pliku oraz ograniczenia pomiaru są opisane na początku README.
+Powyższy opis wcześniejszego etapu zachowuje kontekst historyczny. Monitoring dodaje plik
+`api_usage.py` do Dockerfile i białej listy `.dockerignore` oraz ścieżkę pomiarów do Compose.

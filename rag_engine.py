@@ -137,8 +137,24 @@ def get_client():
 
 
 def complete(messages, model=None):
-    result = get_client().chat.completions.create(
-        model=model or openai_model(), messages=messages, max_completion_tokens=1024)
+    from api_usage import record
+    selected_model = model or openai_model()
+    completions = get_client().chat.completions
+    headers = None
+    try:
+        # SDK raw wrapper retains both parsed usage and response rate-limit headers.
+        raw_api = getattr(completions, "with_raw_response", None)
+        if raw_api is not None:
+            raw = raw_api.create(model=selected_model, messages=messages, max_completion_tokens=1024)
+            headers = raw.headers
+            result = raw.parse()
+        else:
+            result = completions.create(model=selected_model, messages=messages, max_completion_tokens=1024)
+    except Exception as error:
+        record(headers=getattr(getattr(error, "response", None), "headers", headers),
+               model=selected_model, failed=True)
+        raise
+    record(getattr(result, "usage", None), headers, selected_model)
     if getattr(result.choices[0], "finish_reason", None) == "length":
         raise ValueError("Odpowiedź AI przekroczyła limit; zmniejsz fragment wejściowy")
     content = result.choices[0].message.content

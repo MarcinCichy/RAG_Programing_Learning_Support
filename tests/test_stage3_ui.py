@@ -27,6 +27,23 @@ def test_destructive_actions_require_confirmation():
     run_ui({"scenario": "cancel", "confirm": False})
 
 
+@pytest.mark.parametrize("scenario,status", [("usage", 200), ("usage-ask", 200), ("usage-ask", 503)])
+def test_usage_panel_and_refresh(scenario, status):
+    row = dict(input=100, output=20, total=120, requests=2, unknown_usage=1, unpriced=1, cost_usd="0.00014")
+    data = dict(day=row, month=row, storage_ok=True, warning=True, warning_usd="0.0001",
+                last=dict(at="2026-12-21", tokens=row, cost_usd="0.00014", failed=False,
+                          limits={"remaining_tokens": "50"}))
+    run_ui({"scenario": scenario, "usage": data, "body": data if scenario == "usage" else {"answer": "test"}, "status": status})
+
+
+@pytest.mark.parametrize("requests", [0, 1])
+def test_missing_period_measurements_are_not_rendered_as_zero(requests):
+    row = dict(input=0, output=0, total=0, requests=requests, unknown_usage=requests,
+               unpriced=requests, cost_usd="0")
+    run_ui({"scenario": "usage-missing", "usage": dict(day=row, month=row, last=None,
+            storage_ok=True, warning=False, warning_usd=None)})
+
+
 @pytest.mark.parametrize("failure", ["networkError", "invalidJSON"])
 def test_ui_handles_transport_and_non_json_failure_without_leaking_data(failure):
     run_ui({failure: True, "status": 200})
@@ -100,6 +117,7 @@ client = preview_ui.create_preview_app().test_client()
 assert client.get('/').status_code == 200
 page = client.get('/?view=conversation').get_data(as_text=True)
 assert 'PODGL' in page and 'demoMessages' in page
+assert 'usage' in page and '0.0288' in page
 assert client.post('/ask', data={'question':'test'}).status_code == 503
 new = client.post('/new_conversation').json
 assert client.post('/load_conversation', json={'conversation_id':new['conversation_id']}).json['messages'] == []

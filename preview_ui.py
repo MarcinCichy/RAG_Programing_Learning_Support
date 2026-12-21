@@ -13,6 +13,31 @@ DEMO_MESSAGES = [{
            "Liczba 40 oznacza długość jednego skoku. Spróbuj zmienić ją na 20 i zobacz, jak porusza się żaba."
 }]
 
+DEMO_USAGE = {
+    "day": {"requests": 3, "input": 5600, "output": 1400, "total": 7000,
+            "unknown_usage": 1, "unpriced": 1, "cost_usd": "0.00168"},
+    "month": {"requests": 32, "input": 96000, "output": 24000, "total": 120000,
+              "unknown_usage": 1, "unpriced": 1, "cost_usd": "0.0288"},
+    "last": {"at": "2026-12-21T12:00:00+00:00", "tokens": {"input": 1200, "output": 320, "total": 1520},
+             "cost_usd": "0.000372", "failed": False,
+             "limits": {"limit_requests": "500", "remaining_requests": "497", "reset_requests": "1s",
+                        "limit_tokens": "200000", "remaining_tokens": "193000", "reset_tokens": "2s"}},
+    "timezone": "UTC", "storage_ok": True, "warning_usd": "0.025", "warning": True,
+}
+
+
+def demo_usage(scenario):
+    data = deepcopy(DEMO_USAGE)
+    if scenario in ("missing", "empty"):
+        for period in ("day", "month"):
+            data[period] = dict(requests=1 if scenario == "missing" else 0,
+                                input=0, output=0, total=0, unknown_usage=1 if scenario == "missing" else 0,
+                                unpriced=1 if scenario == "missing" else 0, cost_usd="0")
+        data["last"] = (dict(at="2026-12-21T12:00:00+00:00", tokens=None, cost_usd=None,
+                             limits={}, failed=True) if scenario == "missing" else None)
+        data["warning"] = False
+    return data
+
 
 def create_preview_app():
     preview = Flask(__name__)
@@ -31,6 +56,7 @@ def create_preview_app():
             "ai": {"state": "unavailable", "label": "Podgląd offline",
                    "description": "To podgląd wyglądu. API nie jest połączone, a wiadomości są wyłącznie demonstracyjne."},
             "model": "gpt-4o-mini · DEMO", "preview": True,
+            "usage": demo_usage(request.args.get("usage")),
             "demoMessages": conversations["1"] if conversation_view and "1" in conversations else [],
         })
 
