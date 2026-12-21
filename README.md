@@ -42,9 +42,21 @@ może utracić pomiar. To monitoring pomocniczy, nie księga rozliczeniowa OpenA
 
 Asystent dla 13-letniego dziecka, oparty na „Code the Classics”. Odpowiedzi i opcjonalne uproszczenia materiałów są po polsku. Zachowano interfejs Flask, wszystkie endpointy i format historii `{"id": [{"user": "...", "bot": "..."}]}`.
 
-![Interfejs](Screenshots/screenshot1.png)
-
 Etap 1 oddziela przygotowanie PDF od aplikacji. Import `app`, `main` ani `rag_engine` nie przetwarza PDF, nie inicjalizuje OpenAI ani SentenceTransformer. Flask ładuje gotowy indeks przy pierwszym pytaniu wymagającym AI. Jeden model `all-MiniLM-L6-v2` jest inicjalizowany dopiero wtedy i współdzielony w procesie. Etap 2 dodaje ograniczony kontekst aktualnie wybranej rozmowy opisany poniżej.
+
+## Zrzuty ekranu — FroggerLab na Raspberry Pi
+
+Poniższe rzeczywiste zrzuty przedstawiają wdrożoną aplikację FroggerLab działającą w Dockerze na Raspberry Pi 3B, dostępną z komputera w sieci lokalnej.
+
+### Ekran główny
+
+![FroggerLab — ekran główny aplikacji w sieci lokalnej](Screenshots/froggerlab-home.webp)
+
+### Diagnostyka OpenAI API i monitoring zużycia
+
+![FroggerLab — komunikat o braku środków OpenAI API i panel monitoringu](Screenshots/froggerlab-api-quota-error.webp)
+
+> Drugi zrzut przedstawia poprawną obsługę błędu braku środków na koncie API. Brak środków OpenAI API oznacza niedostępność generowania odpowiedzi, a nie awarię interfejsu — interfejs i panel monitoringu nadal działają. Nie jest to przykład udanej odpowiedzi modelu. Liczniki dotyczą tylko zapytań zarejestrowanych przez tę aplikację, a koszty są szacunkowe.
 
 ## Zgodność modelu i indeksu — weryfikacja 2026-12-13
 
