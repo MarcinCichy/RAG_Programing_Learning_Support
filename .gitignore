@@ -1,9 +1,11 @@
 ".idea"
 "*.xml"
 "__pycache__/"
-/Docs/
-.env
-.env.*
+# Keep technical docs publishable; exclude source books instead of their directory.
+*.pdf
+*.epub
+*.mobi
+.env*
 !.env.example
 .idea/
 __pycache__/
@@ -17,3 +19,21 @@ data/
 model-cache/
 conversations.json
 rag_programing_learning_support/
+# Local secrets, exports, backups and generated files; never publish them.
+*.bak
+*.tmp
+*.swp
+*.swo
+*~
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.db
+*.sqlite
+*.sqlite3
+*.sql
+*.pem
+*.key
+*.p12
+*.pfx
